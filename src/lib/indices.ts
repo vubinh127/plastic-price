@@ -113,20 +113,30 @@ async function fetchEurostat(): Promise<PriceIndex[]> {
   ];
 }
 
-let cache: { at: number; value: PriceIndex[] } | null = null;
-const TTL = 12 * 3600 * 1000; // số liệu theo tháng: 12 giờ lấy lại một lần là đủ
+let cache: { at: number; ttl: number; value: IndicesResult } | null = null;
+const TTL_FULL = 12 * 3600 * 1000; // số liệu theo tháng: 12 giờ lấy lại một lần là đủ
+const TTL_PARTIAL = 30 * 60 * 1000; // thiếu một nguồn thì thử lại sớm hơn
 
-export async function getIndices(): Promise<PriceIndex[]> {
-  if (cache && Date.now() - cache.at < TTL) return cache.value;
+export interface IndicesResult {
+  indices: PriceIndex[];
+  /** true = có nguồn bị lỗi */
+  partial: boolean;
+  errors: string[];
+}
+
+export async function getIndices(): Promise<IndicesResult> {
+  if (cache && Date.now() - cache.at < cache.ttl) return cache.value;
   const [bls, eu] = await Promise.allSettled([fetchBls(), fetchEurostat()]);
-  const value = [
+  const indices = [
     ...(bls.status === "fulfilled" ? bls.value : []),
     ...(eu.status === "fulfilled" ? eu.value : []),
   ];
-  if (!value.length) {
+  const errors = [bls, eu].flatMap((r) => (r.status === "rejected" ? [(r.reason as Error).message] : []));
+  if (!indices.length) {
     if (cache) return cache.value;
-    throw new Error("Không lấy được chỉ số giá");
+    throw new Error(errors.join("; ") || "Không lấy được chỉ số giá");
   }
-  cache = { at: Date.now(), value };
+  const value = { indices, partial: errors.length > 0, errors };
+  cache = { at: Date.now(), ttl: value.partial ? TTL_PARTIAL : TTL_FULL, value };
   return value;
 }
