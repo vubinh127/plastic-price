@@ -20,8 +20,9 @@ function rowLine(r: BoardRow) {
   return `${main}\n      ${vnd}`;
 }
 
-export function buildMessage(title: string, board: Board, siteUrl?: string) {
+export function buildMessage(title: string, board: Board, siteUrl?: string, note?: string) {
   const lines: string[] = [`📊 <b>${title}</b>`, `🕒 ${vnDisplay()} (giờ VN)`];
+  if (note) lines.push("", `<i>${note}</i>`);
   for (const group of ["resin", "feedstock", "oil"] as Group[]) {
     const rows = board.rows.filter((r) => r.product.group === group);
     if (!rows.length) continue;

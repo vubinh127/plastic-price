@@ -1,5 +1,5 @@
 import { isAuthorized, siteUrl } from "@/lib/auth";
-import { getBoard, type BoardRow } from "@/lib/board";
+import { getBoard, zceBoard, type Board, type BoardRow } from "@/lib/board";
 import {
   addSubscriber,
   claimAlert,
@@ -12,7 +12,7 @@ import {
 } from "@/lib/db";
 import { buildMessage } from "@/lib/format";
 import { CN_PRODUCTS } from "@/lib/products";
-import { dueEvent, eventKey, findEvent, isTradingWeekday, WINDOW_MINUTES, type MarketEvent } from "@/lib/schedule";
+import { dueEvent, eventKey, findEvent, isTradingWeekday, type MarketEvent } from "@/lib/schedule";
 import { broadcast, fixedChatIds } from "@/lib/telegram";
 import { cstNow, vnNow } from "@/lib/time";
 
@@ -76,31 +76,52 @@ async function handle(req: Request) {
 
   // Lấy giá, nếu sàn chưa có giá mới thì thử lại mỗi 5 giây
   const today = cstNow().date;
-  let board = await getBoard();
+  let board: Board | null = null;
   let ready: BoardRow[] = [];
+  let sourceError: string | null = null;
+  let fallback = false;
   for (;;) {
-    const cnRows = board.rows.filter((r) => CN_PRODUCTS.includes(r.product));
-    ready = force || dry ? cnRows : cnRows.filter((r) => event.ready(r, today));
-    const all = ready.length === CN_PRODUCTS.length;
-    // Có mã chưa có giá (mã đó không có phiên đêm, ít giao dịch...): đợi ~18 giây rồi gửi các mã đã có
-    const waitedEnough = minutesLate >= 1 || Date.now() - requestStart >= 18000;
-    if (all || (waitedEnough && ready.length * 2 >= CN_PRODUCTS.length) || (minutesLate >= 2 && ready.length > 0)) break;
-    if (manual || Date.now() - requestStart + POLL_MS > REQUEST_BUDGET_MS) {
-      if (!manual && minutesLate >= WINDOW_MINUTES && ready.length === 0) {
-        // Hết khung giờ mà không có giá: hôm nay sàn nghỉ (lễ, Tết...)
-        await claimAlert(key, event.id, "skipped");
-        return Response.json({ ok: true, status: "skipped", key });
+    try {
+      board = await getBoard();
+      sourceError = null;
+      const cnRows = board.rows.filter((r) => CN_PRODUCTS.includes(r.product));
+      ready = force || dry ? cnRows : cnRows.filter((r) => event.ready(r, today));
+      const all = ready.length === CN_PRODUCTS.length;
+      // Có mã chưa có giá (mã đó không có phiên đêm, ít giao dịch...): đợi ~18 giây rồi gửi các mã đã có
+      const waitedEnough = minutesLate >= 1 || Date.now() - requestStart >= 18000;
+      if (all || (waitedEnough && ready.length * 2 >= CN_PRODUCTS.length) || (minutesLate >= 2 && ready.length > 0)) break;
+    } catch (e) {
+      sourceError = (e as Error).message;
+      // Nguồn chính lỗi: với thông báo đóng cửa phiên ngày, dùng file chính thức của sàn ZCE
+      if (event.id === "day_close" && (manual || dry || minutesLate >= 3)) {
+        const zb = await zceBoard(today).catch(() => null);
+        if (zb) {
+          board = zb;
+          ready = zb.rows;
+          fallback = true;
+          break;
+        }
       }
-      return Response.json({ ok: true, status: "waiting", key, ready: ready.length, total: CN_PRODUCTS.length });
+    }
+    if (manual || Date.now() - requestStart + POLL_MS > REQUEST_BUDGET_MS) {
+      if (!manual && minutesLate >= event.windowMin && ready.length === 0) {
+        // Hết khung giờ mà không có giá: sàn nghỉ (lễ, Tết...) hoặc mọi nguồn đều lỗi
+        await claimAlert(key, event.id, "skipped");
+        return Response.json({ ok: true, status: "skipped", key, sourceError });
+      }
+      return Response.json({ ok: true, status: "waiting", key, ready: ready.length, total: CN_PRODUCTS.length, sourceError });
     }
     await sleep(POLL_MS);
-    board = await getBoard();
   }
+  if (!board) return Response.json({ ok: true, status: "waiting", key, sourceError });
 
-  const oilRows = board.rows.filter((r) => r.product.group === "oil");
+  const oilRows = fallback ? [] : board.rows.filter((r) => r.product.group === "oil");
   const msgBoard = { ...board, rows: [...ready, ...oilRows] };
   const title = manual && !dry ? `${event.label} (gửi thử)` : event.label;
-  const text = buildMessage(title, msgBoard, siteUrl());
+  const note = fallback
+    ? "⚠️ Nguồn giá chính đang gián đoạn. Giá dưới đây lấy từ dữ liệu chính thức của sàn Trịnh Châu (ZCE); sàn Đại Liên (PP, PE, PVC, SM, MEG, Benzen) tạm chưa có."
+    : undefined;
+  const text = buildMessage(title, msgBoard, siteUrl(), note);
 
   if (dry) return Response.json({ ok: true, status: "dry", key, text });
 
@@ -130,6 +151,7 @@ async function handle(req: Request) {
 
     if (!manual) {
       await finishAlert(key, text, {
+        source: fallback ? "zce" : "sina",
         rows: msgBoard.rows.map(({ product, ...q }) => ({ ...q, name: product.name })),
         fx: board.fx,
       });

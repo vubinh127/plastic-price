@@ -6,6 +6,7 @@ import { fmtChange, fmtPct, fmtPrice, fmtVnd } from "@/lib/format";
 import { GROUP_LABEL, type Group } from "@/lib/products";
 import { cstNow } from "@/lib/time";
 import DetailView from "./DetailView";
+import NewsSection from "./NewsSection";
 
 interface ScheduleItem {
   vn: string;
@@ -37,6 +38,14 @@ const tone = (v: number) => (v > 0 ? "text-up" : v < 0 ? "text-down" : "text-fla
 const arrow = (v: number) => (v > 0 ? "▲" : v < 0 ? "▼" : "■");
 const fmtTime = (t: string) => `${t.slice(0, 2)}:${t.slice(2, 4)}:${t.slice(4, 6)}`;
 
+type Source = "auto" | "sina" | "zce";
+
+const SOURCES: { id: Source; label: string; hint: string }[] = [
+  { id: "auto", label: "Tự động", hint: "Sina thời gian thực, lỗi thì chuyển sang dữ liệu chính thức ZCE" },
+  { id: "sina", label: "Sina", hint: "Giá thời gian thực, đủ 12 mã (nguồn không chính thức)" },
+  { id: "zce", label: "ZCE chính thức", hint: "Giá đóng cửa từ sàn Trịnh Châu: PET, PTA, PX, Propylene" },
+];
+
 function stripHtml(s: string) {
   return s.replace(/<[^>]+>/g, "");
 }
@@ -48,6 +57,8 @@ export default function BoardView({ initial, schedule }: { initial: Board | null
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
+  const [source, setSource] = useState<Source>("auto");
+  const sourceRef = useRef<Source>("auto");
   const prev = useRef<Map<string, number>>(new Map(initial?.rows.map((r) => [r.code, r.price]) ?? []));
 
   // Mở màn hình chi tiết một mã; ghi vào URL (#PP) để nút Back của trình duyệt quay về được
@@ -74,9 +85,30 @@ export default function BoardView({ initial, schedule }: { initial: Board | null
     };
   }, [closeDetail]);
 
+  const changeSource = (next: Source) => {
+    sourceRef.current = next;
+    setSource(next);
+    localStorage.setItem("source", next);
+    prev.current = new Map(); // không nháy màu khi đổi nguồn
+    setError(null);
+    load();
+  };
+
+  // Nhớ nguồn người dùng đã chọn
+  useEffect(() => {
+    const saved = localStorage.getItem("source") as Source | null;
+    if (saved && saved !== "auto" && SOURCES.some((s) => s.id === saved)) {
+      sourceRef.current = saved;
+      setSource(saved);
+      prev.current = new Map();
+      load();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const load = useCallback(async () => {
     try {
-      const res = await fetch("/api/quotes", { cache: "no-store" });
+      const res = await fetch(`/api/quotes?source=${sourceRef.current}`, { cache: "no-store" });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error ?? "Lỗi tải giá");
       const next = json as Board;
@@ -136,6 +168,23 @@ export default function BoardView({ initial, schedule }: { initial: Board | null
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-sm">
+          <div className="flex items-center gap-1 rounded-full bg-gray-800 p-1" role="radiogroup" aria-label="Nguồn giá">
+            <span className="pl-2 pr-1 text-xs text-gray-500">Nguồn</span>
+            {SOURCES.map((s) => (
+              <button
+                key={s.id}
+                role="radio"
+                aria-checked={source === s.id}
+                title={s.hint}
+                onClick={() => source !== s.id && changeSource(s.id)}
+                className={`rounded-full px-3 py-0.5 text-xs transition ${
+                  source === s.id ? "bg-white/15 text-white" : "text-gray-400 hover:text-white"
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
           <span
             className={`inline-flex items-center gap-2 rounded-full px-3 py-1 ${open ? "bg-up/15 text-up" : "bg-gray-800 text-gray-400"}`}
           >
@@ -161,10 +210,26 @@ export default function BoardView({ initial, schedule }: { initial: Board | null
         </div>
       )}
 
-      {board?.stale && !error && (
+      {(board?.stale || board?.source === "zce") && !error && (
         <div className="mb-4 rounded-lg border border-flat/40 bg-flat/10 px-4 py-2 text-sm text-flat">
-          Nguồn giá tạm thời không phản hồi, đang hiển thị giá lúc{" "}
-          {new Date(board.updatedAt).toLocaleTimeString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}. Trang sẽ tự cập nhật lại.
+          {board.source === "zce" && !board.stale ? (
+            <>
+              Đang xem giá đóng cửa chính thức của sàn Trịnh Châu (ZCE) ngày{" "}
+              {board.rows[0]?.date.split("-").reverse().join("/")}: chỉ gồm PET, PTA, PX, Propylene. Chọn nguồn
+              &quot;Tự động&quot; để xem đủ các mã.
+            </>
+          ) : board.source === "zce" ? (
+            <>
+              Nguồn giá chính đang gián đoạn. Đang hiển thị giá đóng cửa chính thức của sàn Trịnh Châu (ZCE) ngày{" "}
+              {board.rows[0]?.date.split("-").reverse().join("/")}. Trang sẽ tự cập nhật lại.
+            </>
+          ) : (
+            <>
+              Nguồn giá tạm thời không phản hồi, đang hiển thị giá lúc{" "}
+              {new Date(board.updatedAt).toLocaleTimeString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}. Trang sẽ tự cập
+              nhật lại.
+            </>
+          )}
         </div>
       )}
 
@@ -288,6 +353,8 @@ export default function BoardView({ initial, schedule }: { initial: Board | null
         </section>
       </div>
       )}
+
+      <NewsSection />
 
       <footer className="mt-6 space-y-1 text-xs text-gray-500">
         <p>

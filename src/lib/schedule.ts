@@ -12,6 +12,8 @@ export interface MarketEvent {
   cst: string;
   /** Chờ thêm vài giây sau mốc giờ để sàn chốt giá cuối */
   delaySec: number;
+  /** Sau mốc giờ, còn thử lại trong bao nhiêu phút */
+  windowMin: number;
   /** Kiểm tra một mã đã có giá của sự kiện này chưa */
   ready: (q: Quote, todayCst: string) => boolean;
 }
@@ -27,6 +29,7 @@ export const EVENTS: MarketEvent[] = [
     vn: "08:00",
     cst: "09:00",
     delaySec: 3,
+    windowMin: 15,
     ready: (q, today) => q.date === today && q.time >= "090000" && q.time < "150500" && q.open > 0,
   },
   {
@@ -35,6 +38,8 @@ export const EVENTS: MarketEvent[] = [
     vn: "14:00",
     cst: "15:00",
     delaySec: 15,
+    // Dài hơn: nếu Sina lỗi thì chờ file chính thức của sàn ZCE (công bố sau giờ đóng cửa)
+    windowMin: 120,
     ready: (q, today) => q.date === today && q.time >= "145500" && q.time < "200000",
   },
   {
@@ -43,6 +48,7 @@ export const EVENTS: MarketEvent[] = [
     vn: "20:00",
     cst: "21:00",
     delaySec: 3,
+    windowMin: 15,
     ready: (q, today) => q.date >= today && q.time >= "210000" && q.time < "233000",
   },
   {
@@ -51,12 +57,10 @@ export const EVENTS: MarketEvent[] = [
     vn: "22:00",
     cst: "23:00",
     delaySec: 15,
+    windowMin: 15,
     ready: (q, today) => q.date >= today && q.time >= "225500" && q.time < "233000",
   },
 ];
-
-/** Sau mốc giờ, còn thử lại trong bao nhiêu phút nếu nguồn chưa có giá (vd. sàn mở trễ) */
-export const WINDOW_MINUTES = 15;
 
 const toMinutes = (hhmm: string) => {
   const [h, m] = hhmm.split(":").map(Number);
@@ -68,7 +72,7 @@ export function dueEvent(now = new Date()): { event: MarketEvent; minutesLate: n
   const vn = vnNow(now);
   for (const event of EVENTS) {
     const diff = vn.minutes - toMinutes(event.vn);
-    if (diff >= 0 && diff <= WINDOW_MINUTES) return { event, minutesLate: diff };
+    if (diff >= 0 && diff <= event.windowMin) return { event, minutesLate: diff };
   }
   return null;
 }
