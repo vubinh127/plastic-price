@@ -135,6 +135,13 @@ export default function BoardView({ initial, schedule }: { initial: Board | null
         </div>
       )}
 
+      {board?.stale && !error && (
+        <div className="mb-4 rounded-lg border border-flat/40 bg-flat/10 px-4 py-2 text-sm text-flat">
+          Nguồn giá tạm thời không phản hồi, đang hiển thị giá lúc{" "}
+          {new Date(board.updatedAt).toLocaleTimeString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}. Trang sẽ tự cập nhật lại.
+        </div>
+      )}
+
       {!board && !error && <div className="py-20 text-center text-gray-400">Đang tải bảng giá…</div>}
 
       {board &&
