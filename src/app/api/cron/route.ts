@@ -1,6 +1,15 @@
 import { isAuthorized, siteUrl } from "@/lib/auth";
 import { getBoard, type BoardRow } from "@/lib/board";
-import { claimAlert, finishAlert, getAlert, hasDb, listSubscribers, releaseAlert, removeSubscriber } from "@/lib/db";
+import {
+  addSubscriber,
+  claimAlert,
+  finishAlert,
+  getAlert,
+  hasDb,
+  listSubscribers,
+  releaseAlert,
+  removeSubscriber,
+} from "@/lib/db";
 import { buildMessage } from "@/lib/format";
 import { CN_PRODUCTS } from "@/lib/products";
 import { dueEvent, eventKey, findEvent, isTradingWeekday, WINDOW_MINUTES, type MarketEvent } from "@/lib/schedule";
@@ -96,6 +105,13 @@ export async function GET(req: Request) {
     if (recipients.length === 0) throw new Error("Chưa có ai nhận: nhắn /start cho bot hoặc đặt TELEGRAM_CHAT_IDS");
 
     const result = await broadcast(recipients, text);
+    // Nhóm đổi ID (lên supergroup): cập nhật đăng ký sang ID mới
+    for (const m of result.migrated) {
+      if (subs.includes(m.from)) {
+        await removeSubscriber(m.from);
+        await addSubscriber(Number(m.to), m.to);
+      }
+    }
     // Bỏ những người đã chặn bot hoặc chat không còn tồn tại
     for (const f of result.failed) {
       if (!fixed.includes(f.chatId) && (f.code === 403 || f.code === 400)) await removeSubscriber(f.chatId);

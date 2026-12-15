@@ -1,3 +1,5 @@
+export type TgError = Error & { code?: number; migrateTo?: number };
+
 const api = (method: string) => `https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/${method}`;
 
 export async function tg<T = unknown>(method: string, body: Record<string, unknown>): Promise<T> {
@@ -8,10 +10,17 @@ export async function tg<T = unknown>(method: string, body: Record<string, unkno
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(10000),
   });
-  const json = (await res.json()) as { ok: boolean; result?: T; description?: string; error_code?: number };
+  const json = (await res.json()) as {
+    ok: boolean;
+    result?: T;
+    description?: string;
+    error_code?: number;
+    parameters?: { migrate_to_chat_id?: number };
+  };
   if (!json.ok) {
-    const err = new Error(json.description ?? `Telegram lỗi ${res.status}`) as Error & { code?: number };
+    const err = new Error(json.description ?? `Telegram lỗi ${res.status}`) as TgError;
     err.code = json.error_code;
+    err.migrateTo = json.parameters?.migrate_to_chat_id;
     throw err;
   }
   return json.result as T;
@@ -30,11 +39,13 @@ export function fixedChatIds(): string[] {
 export interface BroadcastResult {
   sent: number;
   failed: { chatId: string; error: string; code?: number }[];
+  /** Nhóm đã được nâng lên supergroup: ID cũ -> ID mới */
+  migrated: { from: string; to: string }[];
 }
 
 /** Gửi cho tất cả người nhận, song song theo lô nhỏ để nhanh mà không vượt giới hạn của Telegram (~30 tin/giây) */
 export async function broadcast(chatIds: string[], text: string): Promise<BroadcastResult> {
-  const result: BroadcastResult = { sent: 0, failed: [] };
+  const result: BroadcastResult = { sent: 0, failed: [], migrated: [] };
   const unique = [...new Set(chatIds)];
   for (let i = 0; i < unique.length; i += 20) {
     const batch = unique.slice(i, i + 20);
@@ -44,7 +55,18 @@ export async function broadcast(chatIds: string[], text: string): Promise<Broadc
           await sendMessage(chatId, text);
           result.sent++;
         } catch (e) {
-          const err = e as Error & { code?: number };
+          let err = e as TgError;
+          if (err.migrateTo) {
+            // Gửi lại vào ID mới của nhóm
+            try {
+              await sendMessage(err.migrateTo, text);
+              result.sent++;
+              result.migrated.push({ from: chatId, to: String(err.migrateTo) });
+              return;
+            } catch (e2) {
+              err = e2 as TgError;
+            }
+          }
           result.failed.push({ chatId, error: err.message, code: err.code });
         }
       }),

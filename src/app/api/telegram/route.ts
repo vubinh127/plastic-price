@@ -17,7 +17,7 @@ interface TgChat {
   username?: string;
 }
 interface TgUpdate {
-  message?: { text?: string; chat: TgChat };
+  message?: { text?: string; chat: TgChat; migrate_to_chat_id?: number };
   channel_post?: { text?: string; chat: TgChat };
 }
 
@@ -31,6 +31,7 @@ const HELP = [
   "/gianhua: cập nhật bảng giá nhựa mới nhất",
   "/gianhua PP: xem giá một mã (PP, LLDPE, PVC, PET, SM, PL, MEG, PTA, PX, BZ, BRENT, WTI)",
   "/news: 3 tin mới nhất về thị trường nhựa",
+  "/id: xem ID của nhóm/chat này",
   "",
   "Lịch báo (giờ VN, thứ Hai đến thứ Sáu):",
   SCHEDULE,
@@ -43,6 +44,16 @@ export async function POST(req: Request) {
   }
 
   const update = (await req.json()) as TgUpdate;
+
+  // Nhóm thường được nâng lên supergroup: ID đổi, chuyển đăng ký sang ID mới
+  const migrateTo = update.message?.migrate_to_chat_id;
+  if (migrateTo && hasDb()) {
+    const old = update.message!.chat;
+    await removeSubscriber(old.id);
+    await addSubscriber(migrateTo, old.title ?? String(migrateTo));
+    return Response.json({ ok: true });
+  }
+
   const msg = update.message ?? update.channel_post;
   const text = msg?.text?.trim();
   if (!msg || !text?.startsWith("/")) return Response.json({ ok: true });
@@ -63,6 +74,13 @@ export async function POST(req: Request) {
       case "/stop": {
         if (hasDb()) await removeSubscriber(chat.id);
         await sendMessage(chat.id, "Đã huỷ đăng ký. Gõ /start để đăng ký lại.");
+        break;
+      }
+      case "/id": {
+        await sendMessage(
+          chat.id,
+          `ID của chat này: <code>${chat.id}</code>\n\nMuốn nhóm này luôn nhận thông báo, điền số trên vào biến <code>TELEGRAM_CHAT_IDS</code> trên Vercel rồi Redeploy. Hoặc chỉ cần gõ /start ở đây.`,
+        );
         break;
       }
       case "/gianhua":
