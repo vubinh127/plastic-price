@@ -1,5 +1,5 @@
 import { siteUrl } from "@/lib/auth";
-import { getBoard } from "@/lib/board";
+import { getBoard, getBoardResilient } from "@/lib/board";
 import { addSubscriber, hasDb, removeSubscriber } from "@/lib/db";
 import { buildMessage, fmtPct, fmtPrice, fmtVnd } from "@/lib/format";
 import { fetchNews } from "@/lib/news";
@@ -90,7 +90,7 @@ export async function POST(req: Request) {
           await sendMessage(chat.id, `Không có mã "${args[0]}".\n\n${HELP}`);
           break;
         }
-        const board = await getBoard(product ? [product] : undefined);
+        const board = product ? await getBoard([product]) : await getBoardResilient();
         if (product && board.rows[0]) {
           const r = board.rows[0];
           const vnd = r.vndPerKg !== null ? `${fmtVnd(r.vndPerKg)} đ/kg` : `${fmtVnd(r.vnd)} đ/thùng`;
