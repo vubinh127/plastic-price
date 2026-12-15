@@ -19,9 +19,7 @@ export interface Quote {
 
 const HEADERS = {
   Referer: "https://finance.sina.com.cn",
-  // Sina chặn User-Agent lạ, phải dùng chuỗi giống trình duyệt
-  "User-Agent":
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  "User-Agent": "Mozilla/5.0 (compatible; plastic-price/1.0)",
 };
 
 const num = (s: string | undefined) => {
