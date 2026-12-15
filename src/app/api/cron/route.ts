@@ -1,0 +1,117 @@
+import { isAuthorized, siteUrl } from "@/lib/auth";
+import { getBoard, type BoardRow } from "@/lib/board";
+import { claimAlert, finishAlert, getAlert, hasDb, listSubscribers, releaseAlert, removeSubscriber } from "@/lib/db";
+import { buildMessage } from "@/lib/format";
+import { CN_PRODUCTS } from "@/lib/products";
+import { dueEvent, eventKey, findEvent, isTradingWeekday, WINDOW_MINUTES, type MarketEvent } from "@/lib/schedule";
+import { broadcast, fixedChatIds } from "@/lib/telegram";
+import { cstNow, vnNow } from "@/lib/time";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const POLL_MS = 4000;
+/** cron-job.org (miễn phí) chỉ chờ phản hồi ~30 giây, nên mỗi lần gọi tối đa 25 giây. Chưa có giá thì phút sau gọi lại. */
+const REQUEST_BUDGET_MS = 25000;
+
+/**
+ * cron-job.org gọi endpoint này mỗi phút trong các khung giờ báo.
+ *   /api/cron?key=CRON_SECRET                         → tự xác định mốc giờ, gửi nếu tới giờ
+ *   /api/cron?key=...&event=day_close&dry=1           → xem trước nội dung, không gửi
+ *   /api/cron?key=...&event=day_close&force=1         → gửi thử ngay (không ghi lịch sử)
+ */
+export async function GET(req: Request) {
+  const requestStart = Date.now();
+  if (!isAuthorized(req)) return Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
+
+  const params = new URL(req.url).searchParams;
+  const dry = params.get("dry") === "1";
+  const force = params.get("force") === "1";
+  const manualId = params.get("event");
+
+  let event: MarketEvent;
+  let minutesLate = 0;
+  if (manualId) {
+    const found = findEvent(manualId);
+    if (!found) return Response.json({ ok: false, error: "event không hợp lệ" }, { status: 400 });
+    event = found;
+  } else {
+    const due = dueEvent();
+    if (!due) return Response.json({ ok: true, status: "idle", vn: vnNow().hhmm });
+    if (!isTradingWeekday()) return Response.json({ ok: true, status: "weekend" });
+    event = due.event;
+    minutesLate = due.minutesLate;
+  }
+  const manual = Boolean(manualId);
+  const key = eventKey(event);
+
+  if (!manual && !dry) {
+    if (!hasDb()) return Response.json({ ok: false, error: "Chưa cấu hình Supabase" }, { status: 500 });
+    const existing = await getAlert(key);
+    if (existing) return Response.json({ ok: true, status: existing.status, key });
+    // Chờ vài giây sau mốc giờ để sàn kịp chốt giá
+    const sec = vnNow().seconds;
+    if (minutesLate === 0 && sec < event.delaySec) await sleep((event.delaySec - sec) * 1000);
+  }
+
+  // Lấy giá, nếu sàn chưa có giá mới thì thử lại mỗi 5 giây
+  const today = cstNow().date;
+  let board = await getBoard();
+  let ready: BoardRow[] = [];
+  for (;;) {
+    const cnRows = board.rows.filter((r) => CN_PRODUCTS.includes(r.product));
+    ready = force || dry ? cnRows : cnRows.filter((r) => event.ready(r, today));
+    const all = ready.length === CN_PRODUCTS.length;
+    // Có mã chưa có giá (mã đó không có phiên đêm, ít giao dịch...): đợi ~18 giây rồi gửi các mã đã có
+    const waitedEnough = minutesLate >= 1 || Date.now() - requestStart >= 18000;
+    if (all || (waitedEnough && ready.length * 2 >= CN_PRODUCTS.length) || (minutesLate >= 2 && ready.length > 0)) break;
+    if (manual || Date.now() - requestStart + POLL_MS > REQUEST_BUDGET_MS) {
+      if (!manual && minutesLate >= WINDOW_MINUTES && ready.length === 0) {
+        // Hết khung giờ mà không có giá: hôm nay sàn nghỉ (lễ, Tết...)
+        await claimAlert(key, event.id, "skipped");
+        return Response.json({ ok: true, status: "skipped", key });
+      }
+      return Response.json({ ok: true, status: "waiting", key, ready: ready.length, total: CN_PRODUCTS.length });
+    }
+    await sleep(POLL_MS);
+    board = await getBoard();
+  }
+
+  const oilRows = board.rows.filter((r) => r.product.group === "oil");
+  const msgBoard = { ...board, rows: [...ready, ...oilRows] };
+  const title = manual && !dry ? `${event.label} (gửi thử)` : event.label;
+  const text = buildMessage(title, msgBoard, siteUrl());
+
+  if (dry) return Response.json({ ok: true, status: "dry", key, text });
+
+  if (!manual && !(await claimAlert(key, event.id))) {
+    return Response.json({ ok: true, status: "already", key });
+  }
+
+  try {
+    const fixed = fixedChatIds();
+    const subs = hasDb() ? await listSubscribers() : [];
+    const recipients = [...fixed, ...subs];
+    if (recipients.length === 0) throw new Error("Chưa có ai nhận: nhắn /start cho bot hoặc đặt TELEGRAM_CHAT_IDS");
+
+    const result = await broadcast(recipients, text);
+    // Bỏ những người đã chặn bot hoặc chat không còn tồn tại
+    for (const f of result.failed) {
+      if (!fixed.includes(f.chatId) && (f.code === 403 || f.code === 400)) await removeSubscriber(f.chatId);
+    }
+    if (result.sent === 0) throw new Error(`Gửi thất bại: ${result.failed.map((f) => f.error).join("; ")}`);
+
+    if (!manual) {
+      await finishAlert(key, text, {
+        rows: msgBoard.rows.map(({ product, ...q }) => ({ ...q, name: product.name })),
+        fx: board.fx,
+      });
+    }
+    return Response.json({ ok: true, status: "sent", key, sent: result.sent, failed: result.failed.length });
+  } catch (e) {
+    // Gỡ giữ chỗ để lần gọi phút sau thử gửi lại
+    if (!manual) await releaseAlert(key);
+    return Response.json({ ok: false, error: (e as Error).message, key }, { status: 502 });
+  }
+}
