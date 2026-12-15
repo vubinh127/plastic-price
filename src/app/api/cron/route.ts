@@ -94,7 +94,8 @@ async function handle(req: Request) {
       sourceError = (e as Error).message;
       // Nguồn chính lỗi: với thông báo đóng cửa phiên ngày, dùng file chính thức của sàn ZCE
       if (event.id === "day_close" && (manual || dry || minutesLate >= 3)) {
-        const zb = await zceBoard(today).catch(() => null);
+        // Báo thật chỉ dùng giá hôm nay; gửi thử/xem trước thì lấy ngày gần nhất đã có dữ liệu
+        const zb = await (manual || dry ? zceBoard() : zceBoard(today)).catch(() => null);
         if (zb) {
           board = zb;
           ready = zb.rows;
