@@ -13,6 +13,10 @@ Trang hiển thị giá nhựa kiểu bảng chứng khoán (giá gốc + quy đ
 
 Thêm/bớt mã: sửa `src/lib/products.ts`.
 
+**Nguồn dự phòng:** file dữ liệu chính thức hằng ngày của sàn Trịnh Châu (ZCE): PET, PTA, PX, Propylene, giá cuối ngày.
+
+**Chỉ số giá nhựa quốc tế (theo tháng):** BLS (Mỹ: nhựa tổng hợp, nhiệt dẻo, nhiệt rắn, giá xuất xưởng) và Eurostat (EU: nhựa nguyên sinh). Cả hai là API chính thức, miễn phí. Có thể thêm `BLS_API_KEY` (đăng ký miễn phí) để tăng hạn mức.
+
 ## Lịch báo Telegram (giờ VN, thứ Hai đến thứ Sáu)
 
 | Giờ VN | Sự kiện |

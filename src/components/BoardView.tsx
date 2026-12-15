@@ -6,6 +6,7 @@ import { fmtChange, fmtPct, fmtPrice, fmtVnd } from "@/lib/format";
 import { GROUP_LABEL, type Group } from "@/lib/products";
 import { cstNow } from "@/lib/time";
 import DetailView from "./DetailView";
+import IndicesSection from "./IndicesSection";
 import NewsSection from "./NewsSection";
 
 interface ScheduleItem {
@@ -369,6 +370,8 @@ export default function BoardView({ initial, schedule }: { initial: Board | null
         </section>
       </div>
       )}
+
+      <IndicesSection />
 
       <NewsSection />
 
