@@ -19,7 +19,9 @@ export interface Quote {
 
 const HEADERS = {
   Referer: "https://finance.sina.com.cn",
-  "User-Agent": "Mozilla/5.0 (compatible; plastic-price/1.0)",
+  // Sina chặn User-Agent lạ, phải dùng chuỗi giống trình duyệt
+  "User-Agent":
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
 };
 
 const num = (s: string | undefined) => {
@@ -81,36 +83,4 @@ export async function fetchQuotes(products: Product[] = PRODUCTS): Promise<Quote
   }
   if (out.length === 0) throw new Error("Sina trả về dữ liệu rỗng");
   return out;
-}
-
-export interface Candle {
-  time: string;
-  open: number;
-  high: number;
-  low: number;
-  close: number;
-}
-
-export async function fetchHistory(product: Product): Promise<Candle[]> {
-  const sym = product.sina.slice(3);
-  const isCn = product.sina.startsWith("nf_");
-  const url = isCn
-    ? `https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20_x=/InnerFuturesNewService.getDailyKLine?symbol=${sym}`
-    : `https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20_x=/GlobalFuturesService.getGlobalFuturesDailyKLine?symbol=${sym}`;
-  const res = await fetch(url, { headers: HEADERS, signal: AbortSignal.timeout(10000), next: { revalidate: 3600 } });
-  if (!res.ok) throw new Error(`Sina HTTP ${res.status}`);
-  const text = await res.text();
-  const m = text.match(/=\((\[[\s\S]*\])\)/);
-  if (!m) throw new Error("Không đọc được dữ liệu lịch sử");
-  const rows = JSON.parse(m[1]) as Record<string, string>[];
-  return rows
-    .map((r) => ({
-      time: r.d ?? r.date,
-      open: num(r.o ?? r.open),
-      high: num(r.h ?? r.high),
-      low: num(r.l ?? r.low),
-      close: num(r.c ?? r.close),
-    }))
-    .filter((c) => c.time && c.close > 0)
-    .slice(-500);
 }
