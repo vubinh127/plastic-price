@@ -31,6 +31,16 @@ const REQUEST_BUDGET_MS = 25000;
  *   /api/cron?key=...&event=day_close&force=1         → gửi thử ngay (không ghi lịch sử)
  */
 export async function GET(req: Request) {
+  try {
+    return await handle(req);
+  } catch (e) {
+    const err = e as Error;
+    console.error("cron error", err);
+    return Response.json({ ok: false, error: err.message, stack: err.stack?.split("\n").slice(0, 4) }, { status: 500 });
+  }
+}
+
+async function handle(req: Request) {
   const requestStart = Date.now();
   if (!isAuthorized(req)) return Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
 
