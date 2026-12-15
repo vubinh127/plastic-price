@@ -5,7 +5,7 @@ import type { Board, BoardRow } from "@/lib/board";
 import { fmtChange, fmtPct, fmtPrice, fmtVnd } from "@/lib/format";
 import { GROUP_LABEL, type Group } from "@/lib/products";
 import { cstNow } from "@/lib/time";
-import PriceChart from "./PriceChart";
+import DetailView from "./DetailView";
 
 interface ScheduleItem {
   vn: string;
@@ -45,10 +45,34 @@ export default function BoardView({ initial, schedule }: { initial: Board | null
   const [board, setBoard] = useState<Board | null>(initial);
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<Record<string, "up" | "down">>({});
-  const [selected, setSelected] = useState<BoardRow | null>(null);
+  const [selectedCode, setSelectedCode] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
   const prev = useRef<Map<string, number>>(new Map(initial?.rows.map((r) => [r.code, r.price]) ?? []));
+
+  // Mở màn hình chi tiết một mã; ghi vào URL (#PP) để nút Back của trình duyệt quay về được
+  const openDetail = useCallback((code: string) => {
+    setSelectedCode(code);
+    if (location.hash !== `#${code}`) history.pushState({ code }, "", `#${code}`);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
+
+  const closeDetail = useCallback(() => {
+    setSelectedCode(null);
+    if (location.hash) history.pushState(null, "", location.pathname + location.search);
+  }, []);
+
+  useEffect(() => {
+    const fromHash = () => setSelectedCode(decodeURIComponent(location.hash.slice(1)) || null);
+    fromHash();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeDetail();
+    window.addEventListener("popstate", fromHash);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("popstate", fromHash);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [closeDetail]);
 
   const load = useCallback(async () => {
     try {
@@ -98,6 +122,8 @@ export default function BoardView({ initial, schedule }: { initial: Board | null
     };
   }, [load]);
 
+  const selectedRow: BoardRow | null = board?.rows.find((r) => r.code === selectedCode) ?? null;
+
   const updated = board ? new Date(board.updatedAt).toLocaleTimeString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" }) : "";
 
   return (
@@ -144,7 +170,12 @@ export default function BoardView({ initial, schedule }: { initial: Board | null
 
       {!board && !error && <div className="py-20 text-center text-gray-400">Đang tải bảng giá…</div>}
 
+      {board && selectedRow && (
+        <DetailView row={selectedRow} rows={board.rows} flash={flash} onBack={closeDetail} onSelect={openDetail} />
+      )}
+
       {board &&
+        !selectedRow &&
         (["resin", "feedstock", "oil"] as Group[]).map((group) => {
           const rows = board.rows.filter((r) => r.product.group === group);
           if (!rows.length) return null;
@@ -174,10 +205,10 @@ export default function BoardView({ initial, schedule }: { initial: Board | null
                     {rows.map((r) => (
                       <tr
                         key={r.code}
-                        onClick={() => setSelected(r)}
+                        onClick={() => openDetail(r.code)}
                         className={`cursor-pointer border-b border-line/60 last:border-0 hover:bg-white/[0.03] ${
                           flash[r.code] ? `flash-${flash[r.code]}` : ""
-                        } ${selected?.code === r.code ? "bg-white/[0.05]" : ""}`}
+                        }`}
                       >
                         <td className="px-4 py-2.5 text-left font-bold text-white">{r.product.code}</td>
                         <td className="px-3 py-2.5 text-left">
@@ -212,9 +243,8 @@ export default function BoardView({ initial, schedule }: { initial: Board | null
           );
         })}
 
-      {selected && <PriceChart row={selected} onClose={() => setSelected(null)} />}
-
-      <div className="grid gap-6 md:grid-cols-2">
+      {!selectedRow && (
+      <div className="animate-fade-up grid gap-6 md:grid-cols-2">
         <section className="rounded-xl border border-line bg-panel p-4">
           <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-300">Lịch báo Telegram</h2>
           <ul className="space-y-2 text-sm">
@@ -257,6 +287,7 @@ export default function BoardView({ initial, schedule }: { initial: Board | null
           )}
         </section>
       </div>
+      )}
 
       <footer className="mt-6 space-y-1 text-xs text-gray-500">
         <p>

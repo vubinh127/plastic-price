@@ -2,8 +2,7 @@
 
 import { CandlestickSeries, ColorType, createChart, type IChartApi, type UTCTimestamp } from "lightweight-charts";
 import { useEffect, useRef, useState } from "react";
-import type { BoardRow } from "@/lib/board";
-import { fmtPct, fmtPrice, fmtVnd } from "@/lib/format";
+import type { Product } from "@/lib/products";
 
 interface Candle {
   time: string;
@@ -13,11 +12,17 @@ interface Candle {
   close: number;
 }
 
+/** Lưu tạm lịch sử đã tải để chuyển qua lại giữa các mã không phải tải lại */
+const cache = new Map<string, Candle[]>();
+
 /**
  * Tải lịch sử giá ngay trên trình duyệt người xem (JSONP qua thẻ <script>),
  * vì máy chủ Vercel gọi API lịch sử của Sina bị treo.
  */
 function loadHistory(sina: string): Promise<Candle[]> {
+  const hit = cache.get(sina);
+  if (hit) return Promise.resolve(hit);
+
   const sym = sina.slice(3);
   const service = sina.startsWith("nf_")
     ? "InnerFuturesNewService.getDailyKLine"
@@ -30,7 +35,12 @@ function loadHistory(sina: string): Promise<Candle[]> {
     const script = document.createElement("script");
     const cleanup = () => {
       script.remove();
-      delete w[varName];
+      // Biến khai báo bằng `var` không xoá được (delete sẽ ném lỗi ở strict mode), chỉ gán rỗng
+      try {
+        w[varName] = undefined;
+      } catch {
+        /* bỏ qua */
+      }
     };
     const timer = setTimeout(() => {
       cleanup();
@@ -39,20 +49,26 @@ function loadHistory(sina: string): Promise<Candle[]> {
     script.src = url;
     script.onload = () => {
       clearTimeout(timer);
-      const rows = (w[varName] ?? []) as Record<string, string>[];
-      cleanup();
-      const candles = rows
-        .map((r) => ({
-          time: r.d ?? r.date,
-          open: Number(r.o ?? r.open),
-          high: Number(r.h ?? r.high),
-          low: Number(r.l ?? r.low),
-          close: Number(r.c ?? r.close),
-        }))
-        .filter((c) => c.time && c.close > 0)
-        .slice(-500);
-      if (candles.length) resolve(candles);
-      else reject(new Error("Không có dữ liệu lịch sử"));
+      try {
+        const rows = (w[varName] ?? []) as Record<string, string>[];
+        const candles = rows
+          .map((r) => ({
+            time: r.d ?? r.date,
+            open: Number(r.o ?? r.open),
+            high: Number(r.h ?? r.high),
+            low: Number(r.l ?? r.low),
+            close: Number(r.c ?? r.close),
+          }))
+          .filter((c) => c.time && c.close > 0)
+          .slice(-750);
+        if (!candles.length) throw new Error("Không có dữ liệu lịch sử");
+        cache.set(sina, candles);
+        resolve(candles);
+      } catch (e) {
+        reject(e);
+      } finally {
+        cleanup();
+      }
     };
     script.onerror = () => {
       clearTimeout(timer);
@@ -64,39 +80,47 @@ function loadHistory(sina: string): Promise<Candle[]> {
 }
 
 const RANGES = [
+  { label: "1T", days: 31 },
   { label: "3T", days: 92 },
   { label: "6T", days: 183 },
   { label: "1N", days: 365 },
   { label: "Tất cả", days: 0 },
 ];
 
-export default function PriceChart({ row, onClose }: { row: BoardRow; onClose: () => void }) {
+const toTs = (d: string) => (Date.parse(`${d}T00:00:00Z`) / 1000) as UTCTimestamp;
+
+export default function PriceChart({ product }: { product: Product }) {
   const el = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const [candles, setCandles] = useState<Candle[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [range, setRange] = useState(183);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    let alive = true;
     setCandles(null);
     setError(null);
-    let alive = true;
-    loadHistory(row.product.sina)
+    loadHistory(product.sina)
       .then((c) => alive && setCandles(c))
-      .catch((e) => alive && setError(e.message));
+      .catch((e: Error) => alive && setError(e.message));
     return () => {
       alive = false;
     };
-  }, [row.code, row.product.sina]);
+  }, [product.sina, attempt]);
 
   useEffect(() => {
     if (!el.current || !candles?.length) return;
     const chart = createChart(el.current, {
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#9ca3af" },
-      grid: { vertLines: { color: "#1f2937" }, horzLines: { color: "#1f2937" } },
+      layout: {
+        background: { type: ColorType.Solid, color: "transparent" },
+        textColor: "#9ca3af",
+      },
+      grid: { vertLines: { color: "#1a2233" }, horzLines: { color: "#1a2233" } },
       rightPriceScale: { borderColor: "#1f2937" },
       timeScale: { borderColor: "#1f2937" },
+      crosshair: { mode: 0 },
       localization: { locale: "vi-VN" },
     });
     const series = chart.addSeries(CandlestickSeries, {
@@ -106,15 +130,7 @@ export default function PriceChart({ row, onClose }: { row: BoardRow; onClose: (
       wickDownColor: "#ef4444",
       borderVisible: false,
     });
-    series.setData(
-      candles.map((c) => ({
-        time: (Date.parse(`${c.time}T00:00:00Z`) / 1000) as UTCTimestamp,
-        open: c.open,
-        high: c.high,
-        low: c.low,
-        close: c.close,
-      })),
-    );
+    series.setData(candles.map((c) => ({ ...c, time: toTs(c.time) })));
     chartRef.current = chart;
     return () => {
       chart.remove();
@@ -126,49 +142,52 @@ export default function PriceChart({ row, onClose }: { row: BoardRow; onClose: (
     const chart = chartRef.current;
     if (!chart || !candles?.length) return;
     if (!range) return chart.timeScale().fitContent();
-    const to = Date.parse(`${candles[candles.length - 1].time}T00:00:00Z`) / 1000;
-    chart.timeScale().setVisibleRange({ from: (to - range * 86400) as UTCTimestamp, to: to as UTCTimestamp });
+    const to = toTs(candles[candles.length - 1].time);
+    chart.timeScale().setVisibleRange({ from: (to - range * 86400) as UTCTimestamp, to });
   }, [range, candles]);
 
-  const tone = row.change > 0 ? "text-up" : row.change < 0 ? "text-down" : "text-flat";
-
   return (
-    <section className="mb-6 rounded-xl border border-line bg-panel p-4">
-      <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-bold text-white">
-            {row.product.name} <span className="text-sm font-normal text-gray-400">({row.product.code}, {row.product.exchange})</span>
-          </h2>
-          <p className="text-sm">
-            <span className={`text-xl font-semibold ${tone}`}>{fmtPrice(row)}</span>{" "}
-            <span className="text-gray-400">{row.product.unit}</span>{" "}
-            <span className={tone}>{fmtPct(row.changePct)}</span>
-            <span className="ml-3 text-amber-300">
-              ≈ {fmtVnd(row.vndPerKg ?? row.vnd)} {row.vndPerKg !== null ? "đ/kg" : "đ/thùng"}
-            </span>
-          </p>
-        </div>
-        <div className="flex items-center gap-1">
+    <div className="flex h-full flex-col">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <span className="text-xs text-gray-500">Biểu đồ nến theo ngày · {product.unit}</span>
+        <div className="flex gap-1 rounded-lg bg-black/30 p-1">
           {RANGES.map((r) => (
             <button
               key={r.label}
               onClick={() => setRange(r.days)}
-              className={`rounded-md px-2.5 py-1 text-xs ${range === r.days ? "bg-white/15 text-white" : "text-gray-400 hover:bg-white/5"}`}
+              className={`rounded-md px-2.5 py-1 text-xs transition ${
+                range === r.days ? "bg-white/15 text-white" : "text-gray-400 hover:text-white"
+              }`}
             >
               {r.label}
             </button>
           ))}
-          <button onClick={onClose} className="ml-2 rounded-md px-2.5 py-1 text-xs text-gray-400 hover:bg-white/5" aria-label="Đóng">
-            ✕
-          </button>
         </div>
       </div>
-      <div className="relative h-90">
+      <div className="relative min-h-80 flex-1">
         <div ref={el} className="absolute inset-0" />
-        {!candles && !error && <p className="absolute inset-0 grid place-items-center text-sm text-gray-500">Đang tải biểu đồ…</p>}
-        {error && <p className="absolute inset-0 grid place-items-center text-sm text-down">{error}</p>}
+        {!candles && !error && (
+          <div className="absolute inset-0 grid place-items-center">
+            <div className="flex items-center gap-3 text-sm text-gray-500">
+              <span className="h-4 w-4 animate-spin rounded-full border-2 border-gray-600 border-t-gray-300" />
+              Đang tải biểu đồ…
+            </div>
+          </div>
+        )}
+        {error && (
+          <div className="absolute inset-0 grid place-items-center">
+            <div className="text-center text-sm">
+              <p className="text-down">{error}</p>
+              <button
+                onClick={() => setAttempt((a) => a + 1)}
+                className="mt-3 rounded-md bg-white/10 px-3 py-1.5 text-gray-200 hover:bg-white/15"
+              >
+                Thử lại
+              </button>
+            </div>
+          </div>
+        )}
       </div>
-      <p className="mt-2 text-xs text-gray-500">Biểu đồ nến theo ngày, đơn vị {row.product.unit}.</p>
-    </section>
+    </div>
   );
 }

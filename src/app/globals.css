@@ -6,6 +6,18 @@
   --color-flat: #eab308;
   --color-panel: #111827;
   --color-line: #1f2937;
+
+  --animate-fade-up: fade-up 0.35s ease-out both;
+  --animate-slide-left: slide-left 0.4s ease-out both;
+
+  @keyframes fade-up {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes slide-left {
+    from { opacity: 0; transform: translateX(24px); }
+    to { opacity: 1; transform: none; }
+  }
 }
 
 html {
