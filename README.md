@@ -15,7 +15,7 @@ Thêm/bớt mã: sửa `src/lib/products.ts`.
 
 **Nguồn dự phòng:** file dữ liệu chính thức hằng ngày của sàn Trịnh Châu (ZCE): PET, PTA, PX, Propylene, giá cuối ngày.
 
-**Chỉ số giá nhựa quốc tế (theo tháng):** BLS (Mỹ: nhựa tổng hợp, nhiệt dẻo, nhiệt rắn, giá xuất xưởng) và Eurostat (EU: nhựa nguyên sinh). Cả hai là API chính thức, miễn phí. Có thể thêm `BLS_API_KEY` (đăng ký miễn phí) để tăng hạn mức.
+**Chỉ số giá nhựa quốc tế (theo tháng):** BLS (Mỹ: nhựa tổng hợp, nhiệt dẻo, nhiệt rắn, giá xuất xưởng) và Eurostat (EU: nhựa nguyên sinh). Cả hai là API chính thức, miễn phí. Trên Vercel cần thêm `FRED_API_KEY` (đăng ký miễn phí tại https://fred.stlouisfed.org/docs/api/api_key.html) để có chỉ số Mỹ, vì API của BLS chặn máy chủ Vercel.
 
 ## Lịch báo Telegram (giờ VN, thứ Hai đến thứ Sáu)
 

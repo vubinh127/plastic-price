@@ -82,6 +82,30 @@ async function fetchBls(): Promise<PriceIndex[]> {
   return out;
 }
 
+/**
+ * FRED (Fed St. Louis) phân phối chính thức các chuỗi BLS ở trên qua API có khoá miễn phí.
+ * Dùng khi có FRED_API_KEY: ổn định hơn vì API của BLS chặn một số máy chủ cloud.
+ */
+async function fetchFred(apiKey: string): Promise<PriceIndex[]> {
+  const start = `${new Date().getUTCFullYear() - 2}-01-01`;
+  const results = await Promise.all(
+    BLS_SERIES.map(async (meta) => {
+      const url =
+        `https://api.stlouisfed.org/fred/series/observations?series_id=${meta.id}` +
+        `&api_key=${encodeURIComponent(apiKey)}&file_type=json&observation_start=${start}`;
+      const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(15000) });
+      if (!res.ok) throw new Error(`FRED HTTP ${res.status}`);
+      const json = (await res.json()) as { observations?: { date: string; value: string }[] };
+      const history = (json.observations ?? [])
+        .filter((o) => Number.isFinite(Number(o.value)))
+        .map((o) => ({ period: o.date.slice(0, 7), value: Number(o.value) }));
+      const sum = summarize(history);
+      return sum ? { ...meta, region: "Mỹ", source: "BLS/FRED", history: history.slice(-24), ...sum } : null;
+    }),
+  );
+  return results.filter((r): r is PriceIndex => r !== null);
+}
+
 async function fetchEurostat(): Promise<PriceIndex[]> {
   const url =
     "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/sts_inpp_m" +
@@ -126,7 +150,8 @@ export interface IndicesResult {
 
 export async function getIndices(): Promise<IndicesResult> {
   if (cache && Date.now() - cache.at < cache.ttl) return cache.value;
-  const [bls, eu] = await Promise.allSettled([fetchBls(), fetchEurostat()]);
+  const fredKey = process.env.FRED_API_KEY;
+  const [bls, eu] = await Promise.allSettled([fredKey ? fetchFred(fredKey) : fetchBls(), fetchEurostat()]);
   const indices = [
     ...(bls.status === "fulfilled" ? bls.value : []),
     ...(eu.status === "fulfilled" ? eu.value : []),
