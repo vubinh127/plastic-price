@@ -233,7 +233,23 @@ export default function BoardView({ initial, schedule }: { initial: Board | null
         </div>
       )}
 
-      {!board && !error && <div className="py-20 text-center text-gray-400">Đang tải bảng giá…</div>}
+      {!board && !error && (
+        <section className="mb-6 overflow-hidden rounded-xl border border-line bg-panel" aria-busy="true">
+          <div className="flex items-center gap-3 border-b border-line px-4 py-2.5 text-sm text-gray-400">
+            <span className="h-4 w-4 animate-spin rounded-full border-2 border-gray-600 border-t-gray-300" />
+            Đang tải bảng giá…
+          </div>
+          {Array.from({ length: 6 }, (_, i) => (
+            <div key={i} className="flex items-center gap-6 border-b border-line/60 px-4 py-3.5 last:border-0">
+              <div className="h-4 w-14 animate-pulse rounded bg-white/10" />
+              <div className="h-4 flex-1 animate-pulse rounded bg-white/5" />
+              <div className="h-4 w-20 animate-pulse rounded bg-white/10" />
+              <div className="h-4 w-16 animate-pulse rounded bg-white/5" />
+              <div className="h-4 w-24 animate-pulse rounded bg-amber-300/10" />
+            </div>
+          ))}
+        </section>
+      )}
 
       {board && selectedRow && (
         <DetailView row={selectedRow} rows={board.rows} flash={flash} onBack={closeDetail} onSelect={openDetail} />

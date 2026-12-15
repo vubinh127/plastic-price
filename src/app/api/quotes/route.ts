@@ -17,7 +17,8 @@ export async function GET(req: Request) {
           ? { ...(await getBoard()), source: "sina" as const }
           : await getBoardResilient();
     if (!board) throw new Error("Sàn ZCE chưa có dữ liệu");
-    const maxAge = source === "zce" ? 600 : 20;
+    // Dữ liệu ZCE là giá theo ngày: lưu đệm lâu hơn để người xem sau không phải chờ website chậm của sàn
+    const maxAge = board.source === "zce" ? 600 : 20;
     return Response.json(board, {
       headers: { "Cache-Control": `public, s-maxage=${maxAge}, stale-while-revalidate=${maxAge * 2}` },
     });
