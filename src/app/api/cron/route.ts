@@ -120,7 +120,7 @@ async function handle(req: Request) {
   const msgBoard = { ...board, rows: [...ready, ...oilRows] };
   const title = manual && !dry ? `${event.label} (gửi thử)` : event.label;
   const note = fallback
-    ? "⚠️ Nguồn giá chính đang gián đoạn. Giá dưới đây lấy từ dữ liệu chính thức của sàn Trịnh Châu (ZCE); sàn Đại Liên (PP, PE, PVC, SM, MEG, Benzen) tạm chưa có."
+    ? `⚠️ Nguồn giá chính đang gián đoạn. Giá dưới đây là giá đóng cửa ngày ${ready[0]?.date.split("-").reverse().join("/")} lấy từ dữ liệu chính thức của sàn Trịnh Châu (ZCE); sàn Đại Liên (PP, PE, PVC, SM, MEG, Benzen) tạm chưa có.`
     : undefined;
   const text = buildMessage(title, msgBoard, siteUrl(), note);
 
